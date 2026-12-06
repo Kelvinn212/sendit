@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing version tag to build with this workflow revision
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -26,11 +31,14 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ inputs.release_tag && format('refs/tags/{0}', inputs.release_tag) || github.sha }}
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - name: Validate tag and manifest versions
         id: version
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs'
@@ -51,6 +59,9 @@ jobs:
           const ref = 'refs/tags/' + tag
           if (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== ref) {
             throw new Error('Expected a push for ' + tag)
+          }
+          if (process.env.REQUESTED_TAG && process.env.REQUESTED_TAG !== tag) {
+            throw new Error('The requested tag must match ' + tag)
           }
           if (git('tag', '--list', tag) && git('rev-parse', ref + '^{commit}') !== commit) {
             throw new Error(tag + ' points to another commit')
@@ -159,6 +170,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Set up Android command-line tools
+        uses: android-actions/setup-android@138b5fb1cf087fdb4c5f3c621466fe304d0cf2e3 # v4.0.3
+        with:
+          packages: ''
+          log-accepted-android-sdk-licenses: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android

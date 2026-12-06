@@ -100,7 +100,9 @@ The capture script renders the Sendit interface at 2× with sample devices and t
 
 ## Releases
 
-Version tags and manual runs of the [release workflow](.github/workflows/release.yml) publish all four installers together. To allow Android upgrades in place across releases, set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` as repository secrets, with `ANDROID_KEY_PASSWORD` if it differs. Android updates signed with a different temporary CI key require uninstalling the previous APK.
+Version tags and manual runs of the [release workflow](.github/workflows/release.yml) publish all four installers together. To rebuild an existing tag with the current workflow, run it from `main` and enter the tag in `release_tag`.
+
+To allow Android upgrades in place across releases, set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` as repository secrets, with `ANDROID_KEY_PASSWORD` if it differs. Android updates signed with a different temporary CI key require uninstalling the previous APK.
 
 ## License
 
