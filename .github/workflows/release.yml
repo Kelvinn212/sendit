@@ -321,9 +321,12 @@ jobs:
           path: release
           merge-multiple: true
       - name: Verify all assets and release target
+        id: verify
         run: |
           if git show-ref --verify --quiet "refs/tags/$TAG"; then
             [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$COMMIT" ]]
+          else
+            echo "new_tag_commit=$COMMIT" >> "$GITHUB_OUTPUT"
           fi
           for suffix in macos-arm64.dmg windows-x64-setup.exe android-arm64.apk ios-unsigned.ipa; do
             test -s "release/Sendit-$VERSION-$suffix"
@@ -332,10 +335,12 @@ jobs:
         with:
           name: Sendit ${{ needs.version.outputs.version }}
           tag_name: ${{ needs.version.outputs.tag }}
-          target_commitish: ${{ needs.version.outputs.commit }}
+          # Existing tags already identify the source commit.
+          target_commitish: ${{ steps.verify.outputs.new_tag_commit }}
           prerelease: ${{ contains(needs.version.outputs.version, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+          overwrite_files: false
           files: |
             release/Sendit-${{ needs.version.outputs.version }}-macos-arm64.dmg
             release/Sendit-${{ needs.version.outputs.version }}-windows-x64-setup.exe
