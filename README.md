@@ -1,0 +1,107 @@
+<h1 align="center">Sendit</h1>
+
+<p align="center">Free, open-source, offline file, folder, and text sharing over your local network with zero accounts or servers.</p>
+
+<p align="center">
+  <img src="docs/screenshots/hero-showcase.png" alt="Sendit desktop and mobile apps in dark mode with a transfer queue" width="900">
+</p>
+
+## Download
+
+| Platform | Installer | Release |
+| --- | --- | --- |
+| macOS | Apple silicon `.dmg` | [Latest release](https://github.com/Kelvinn212/sendit/releases/latest) |
+| Windows | x64 NSIS `.exe` | [Latest release](https://github.com/Kelvinn212/sendit/releases/latest) |
+| Android | Signed arm64 `.apk` | [Latest release](https://github.com/Kelvinn212/sendit/releases/latest) |
+| iOS | Unsigned arm64 `.ipa` for AltStore, SideStore, Sideloadly, or TrollStore on supported devices | [Latest release](https://github.com/Kelvinn212/sendit/releases/latest) |
+
+## Gallery
+
+<table>
+  <tr>
+    <th>Desktop light</th>
+    <th>Desktop dark</th>
+    <th>Mobile dark</th>
+  </tr>
+  <tr>
+    <td><a href="docs/screenshots/desktop-light.png"><img src="docs/screenshots/desktop-light.png" alt="Sendit desktop app in light mode" width="300"></a></td>
+    <td><a href="docs/screenshots/desktop-dark.png"><img src="docs/screenshots/desktop-dark.png" alt="Sendit desktop app in dark mode" width="300"></a></td>
+    <td><a href="docs/screenshots/mobile-dark.png"><img src="docs/screenshots/mobile-dark.png" alt="Sendit mobile app in dark mode" width="165"></a></td>
+  </tr>
+</table>
+
+## Features
+
+- Discover nearby Sendit apps on the same Wi-Fi, Ethernet LAN, or hotspot using mDNS and UDP multicast.
+- Send files, folders, and text directly from the native desktop or mobile app.
+- Approve incoming transfers or enable auto-accept for trusted devices.
+- Resume interrupted transfers from the last verified chunk while both apps stay open. SHA-256 checks verify file integrity.
+- See progress and transfer history in a compact light or dark interface.
+
+## Architecture
+
+| Path | Responsibility |
+| --- | --- |
+| `src/` | React and TypeScript interface shared by the desktop and native mobile apps |
+| `src-tauri/src/discovery.rs` | Signed peer announcements over mDNS and UDP multicast |
+| `src-tauri/src/server.rs` | Axum peer transfer API and private loopback app control |
+| `src-tauri/src/transfer.rs` | Streaming, approvals, resume, SHA-256 verification, and history |
+| `src-tauri/mobile/` | Native file sharing, Android folder selection, and mobile network permissions |
+
+## Build from source
+
+Use Node.js 22.12 or later and a current stable Rust toolchain. Install your platform’s [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/), then run `npm ci` at the repository root.
+
+### Desktop
+
+```sh
+npm run tauri dev
+npm run tauri build
+```
+
+For individual installers, use `npm run tauri build -- --bundles dmg` on macOS or `npm run tauri build -- --bundles nsis` on Windows.
+
+### Android
+
+Install Java 17, Android SDK platforms 36 and 37.0, build-tools 37.0.0, and an NDK. Set `JAVA_HOME`, `ANDROID_HOME`, and `NDK_HOME` to your installed toolchain.
+
+```sh
+rustup target add aarch64-linux-android
+npm run tauri android init
+npm run tauri android dev
+npm run tauri android build -- --apk --target aarch64
+```
+
+Allow local network access when prompted on Android 17. Sendit uses the system folder picker and sends selected directories as ZIP archives. [Android local network permission](https://developer.android.com/privacy-and-security/local-network-permission)
+
+### iOS
+
+Install Xcode, XcodeGen, CocoaPods, and libimobiledevice on macOS. Select a signing team in Xcode for physical-device development. Sendit requires iOS 15.4 or later. The system folder picker supports directory selection starting in [iOS 18.4](https://webkit.org/blog/16574/webkit-features-in-safari-18-4/#html).
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+rustup component add llvm-tools
+npm run tauri ios init
+npm run tauri ios dev
+npm run tauri ios build -- --target aarch64 --no-sign --archive-only
+```
+
+### Verification and screenshots
+
+```sh
+npm run build
+cargo check --manifest-path src-tauri/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
+npx playwright install chromium
+npm run screenshots
+```
+
+The capture script renders the Sendit interface at 2× with sample devices and transfers isolated to the Playwright session.
+
+## Releases
+
+Version tags and manual runs of the [release workflow](.github/workflows/release.yml) publish all four installers together. To allow Android upgrades in place across releases, set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` as repository secrets, with `ANDROID_KEY_PASSWORD` if it differs. Android updates signed with a different temporary CI key require uninstalling the previous APK.
+
+## License
+
+[MIT](LICENSE)

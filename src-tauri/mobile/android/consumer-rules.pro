@@ -1,0 +1,2 @@
+-keep class app.sendit.mobile.SenditMobilePlugin { *; }
+-keep class app.sendit.mobile.FilePathArgs { *; }

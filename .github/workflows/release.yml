@@ -1,0 +1,327 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Resolve release version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Validate tag and manifest versions
+        id: version
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync, readFileSync } from 'node:fs'
+          import { execFileSync } from 'node:child_process'
+
+          const read = (path) => JSON.parse(readFileSync(path, 'utf8'))
+          const { version } = read('package.json')
+          const tauri = read('src-tauri/tauri.conf.json')
+          const cargo = readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version = "([^"]+)"$/m)?.[1]
+          const tag = 'v' + version
+          if (!/^\d+\.\d+\.\d+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$/.test(version)
+              || version !== tauri.version || version !== cargo) {
+            throw new Error('package.json, tauri.conf.json, and Cargo.toml must have the same release version')
+          }
+
+          const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
+          const commit = git('rev-parse', 'HEAD')
+          const ref = 'refs/tags/' + tag
+          if (process.env.GITHUB_EVENT_NAME === 'push' && process.env.GITHUB_REF !== ref) {
+            throw new Error('Expected a push for ' + tag)
+          }
+          if (git('tag', '--list', tag) && git('rev-parse', ref + '^{commit}') !== commit) {
+            throw new Error(tag + ' points to another commit')
+          }
+
+          appendFileSync(process.env.GITHUB_OUTPUT, ['version=' + version, 'tag=' + tag, 'commit=' + commit, ''].join('\n'))
+          JS
+
+  macos:
+    name: macOS arm64 DMG
+    needs: version
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      APPLE_SIGNING_IDENTITY: '-'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: npm ci
+      - name: Build and stage DMG
+        run: |
+          npm run tauri build -- --target aarch64-apple-darwin --bundles dmg --ci
+          bundle=src-tauri/target/aarch64-apple-darwin/release/bundle/dmg
+          images=("$bundle"/*.dmg)
+          [[ "${#images[@]}" == 1 && -s "${images[0]}" ]]
+          mkdir -p release
+          cp "${images[0]}" "release/Sendit-$VERSION-macos-arm64.dmg"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sendit-macos
+          path: release/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Windows x64 NSIS installer
+    needs: version
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - run: npm ci
+      - name: Build and stage NSIS installer
+        shell: pwsh
+        run: |
+          npm run tauri build -- --target x86_64-pc-windows-msvc --bundles nsis --ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter '*.exe' -File)
+          if ($installers.Count -ne 1 -or $installers[0].Length -eq 0) { throw 'Expected one NSIS installer' }
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item $installers[0].FullName "release/Sendit-$env:VERSION-windows-x64-setup.exe"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sendit-windows
+          path: release/*.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    name: Android arm64 signed APK
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ANDROID_NDK_VERSION: '28.2.13676358'
+      ANDROID_BUILD_TOOLS: '37.0.0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install Android platform and NDK
+        run: |
+          # Android 37 uses a major.minor package name in sdkmanager.
+          sdkmanager --install 'platform-tools' 'platforms;android-36' 'platforms;android-37.0' \
+            "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$ANDROID_NDK_VERSION"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+      - run: npm ci
+      - name: Build release APK
+        run: |
+          if [[ ! -d src-tauri/gen/android ]]; then
+            npm run tauri android init -- --ci --skip-targets-install
+          fi
+          npm run tauri android build -- --apk --target aarch64 --ci
+      - name: Align, sign, and verify APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mapfile -t packages < <(find src-tauri/gen/android/app/build/outputs/apk -type f -path '*/release/*' -name '*.apk')
+          [[ "${#packages[@]}" == 1 && -s "${packages[0]}" ]]
+          unzip -Z1 "${packages[0]}" | grep -x 'lib/arm64-v8a/libsendit_lib.so'
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          sign_dir="$(mktemp -d "$RUNNER_TEMP/sendit-signing.XXXXXX")"
+          trap 'rm -r "$sign_dir"' EXIT
+          keystore="$sign_dir/sendit.keystore"
+          umask 077
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android keystore password}"
+            : "${ANDROID_KEY_ALIAS:?Missing Android key alias}"
+            export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          else
+            export ANDROID_KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
+            echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"
+            export ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            ANDROID_KEY_ALIAS=sendit
+            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -alias "$ANDROID_KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Sendit CI' \
+              -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD -noprompt
+          fi
+
+          mkdir -p release
+          apk="release/Sendit-$VERSION-android-arm64.apk"
+          "$tools/zipalign" -P 16 -f 4 "${packages[0]}" "$sign_dir/aligned.apk"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$apk" "$sign_dir/aligned.apk"
+          "$tools/apksigner" verify --verbose "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sendit-android
+          path: release/*.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  ios:
+    name: iOS arm64 unsigned IPA
+    needs: version
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    timeout-minutes: 55
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - name: Install iOS toolchain components
+        run: |
+          rustup component add llvm-tools
+          command -v xcodegen >/dev/null || brew install xcodegen
+          command -v pod >/dev/null || brew install cocoapods
+          command -v idevice_id >/dev/null || brew install libimobiledevice
+      - run: npm ci
+      - name: Initialize and archive the unsigned iPhoneOS app
+        env:
+          CODE_SIGNING_ALLOWED: 'NO'
+          CODE_SIGNING_REQUIRED: 'NO'
+          CODE_SIGN_IDENTITY: ''
+        run: |
+          npm run build
+          if [[ ! -d src-tauri/gen/apple ]]; then
+            npm run tauri ios init -- --ci --skip-targets-install
+          fi
+          npm run tauri ios build -- --target aarch64 --no-sign --archive-only --ci
+      - name: Package and verify the unsigned IPA
+        run: |
+          app="$(find src-tauri/gen/apple -type d -path '*.xcarchive/Products/Applications/Sendit.app' -print -quit)"
+          [[ -n "$app" ]]
+          name="$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          [[ "$(lipo -archs "$app/$name")" == arm64 ]]
+          xcrun vtool -show-build "$app/$name" | grep -Eq '^[[:space:]]*platform IOS[[:space:]]*$'
+
+          staging="$(mktemp -d "$RUNNER_TEMP/sendit-ipa.XXXXXX")"
+          mkdir -p "$staging/Payload" release
+          ditto "$app" "$staging/Payload/Sendit.app"
+          ipa="$PWD/release/Sendit-$VERSION-ios-unsigned.ipa"
+          (cd "$staging" && zip -q -r -y "$ipa" Payload)
+          unzip -tq "$ipa"
+          unzip -Z1 "$ipa" | grep -x 'Payload/Sendit.app/Info.plist'
+          unzip -Z1 "$ipa" | grep -Fx "Payload/Sendit.app/$name"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sendit-ios
+          path: release/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub Release
+    needs: [version, macos, windows, android, ios]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: sendit-release-${{ needs.version.outputs.tag }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      COMMIT: ${{ needs.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.version.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: sendit-*
+          path: release
+          merge-multiple: true
+      - name: Verify all assets and release target
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$COMMIT" ]]
+          fi
+          for suffix in macos-arm64.dmg windows-x64-setup.exe android-arm64.apk ios-unsigned.ipa; do
+            test -s "release/Sendit-$VERSION-$suffix"
+          done
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Sendit ${{ needs.version.outputs.version }}
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ needs.version.outputs.commit }}
+          prerelease: ${{ contains(needs.version.outputs.version, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release/Sendit-${{ needs.version.outputs.version }}-macos-arm64.dmg
+            release/Sendit-${{ needs.version.outputs.version }}-windows-x64-setup.exe
+            release/Sendit-${{ needs.version.outputs.version }}-android-arm64.apk
+            release/Sendit-${{ needs.version.outputs.version }}-ios-unsigned.ipa

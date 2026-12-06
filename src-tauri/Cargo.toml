@@ -1,0 +1,54 @@
+[package]
+name = "sendit"
+version = "0.1.0"
+description = "Offline local-network file and message sharing"
+edition = "2021"
+license = "MIT"
+default-run = "sendit"
+
+[lib]
+name = "sendit_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+anyhow = "1"
+async-stream = "0.3"
+axum = "0.8"
+axum-server = { version = "0.8", default-features = false, features = ["tls-rustls-no-provider"] }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+hex = "0.4"
+hostname = "0.4"
+http-body-util = "0.1"
+if-addrs = "0.15"
+rand = "0.8"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+socket2 = { version = "0.6", features = ["all"] }
+subtle = "2"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-opener = "2"
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+mdns-sd = "0.21"
+
+[target.'cfg(target_os = "ios")'.dependencies]
+async-dnssd = "0.5"
+futures-util = "0.3"
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-sendit-mobile = { path = "mobile" }

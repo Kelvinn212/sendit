@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-sendit-mobile"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+links = "tauri-plugin-sendit-mobile"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "2", default-features = false }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
