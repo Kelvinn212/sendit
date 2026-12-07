@@ -9,9 +9,14 @@ on:
         description: Existing version tag to build with this workflow revision
         required: false
         type: string
+      verify_android_only:
+        description: Build and verify only the Android APK without publishing a release
+        required: true
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
+  contents: read
 
 defaults:
   run:
@@ -71,6 +76,7 @@ jobs:
           JS
 
   macos:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_android_only }}
     name: macOS arm64 DMG
     needs: version
     runs-on: macos-latest
@@ -109,6 +115,7 @@ jobs:
           compression-level: 0
 
   windows:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_android_only }}
     name: Windows x64 NSIS installer
     needs: version
     runs-on: windows-latest
@@ -240,6 +247,7 @@ jobs:
           compression-level: 0
 
   ios:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_android_only }}
     name: iOS arm64 unsigned IPA
     needs: version
     runs-on: macos-latest
@@ -302,6 +310,9 @@ jobs:
           compression-level: 0
 
   publish:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.verify_android_only }}
+    permissions:
+      contents: write
     name: Publish GitHub Release
     needs: [version, macos, windows, android, ios]
     runs-on: ubuntu-latest
