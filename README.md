@@ -100,9 +100,44 @@ The capture script renders the Sendit interface at 2× with sample devices and t
 
 ## Releases
 
-Version tags and manual runs of the [release workflow](.github/workflows/release.yml) publish all four installers together. To rebuild an existing tag with the current workflow, run it from `main` and enter the tag in `release_tag`.
+Version tags publish all four installers together. To publish from an existing tag with the current workflow, run the [release workflow](.github/workflows/release.yml) from `main`, enter the tag in `release_tag`, and turn off `verify_android_only`.
 
-To allow Android upgrades in place across releases, set `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS` as repository secrets, with `ANDROID_KEY_PASSWORD` if it differs. Android updates signed with a different temporary CI key require uninstalling the previous APK.
+Android releases require a persistent signing keystore. Keep an encrypted backup of the keystore, and reuse the same key and alias for every release. In GitHub **Settings → Secrets and variables → Actions**, set:
+
+- Repository secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, and `ANDROID_KEY_ALIAS`. Set `ANDROID_KEY_PASSWORD` only if the key password differs from the keystore password.
+- Repository variable: `ANDROID_SIGNING_CERT_SHA256`, the SHA-256 certificate fingerprint for that alias. Read it with `keytool -list -v -keystore /path/to/sendit.keystore -alias YOUR_ALIAS` and copy the `SHA256` fingerprint. Never put the keystore or passwords in the repository or PR.
+
+The release workflow stops instead of publishing if the key is missing or the APK signer does not match the configured fingerprint. The GitHub v0.1.0 Android APK was signed with a temporary key; users of that build need to uninstall it before installing the first APK signed with the permanent key. Back up any app data you want to keep before uninstalling. Future updates can install over that first permanently signed build when signed with the same key.
+
+### Set up the Android key locally
+
+If you don't already have a release keystore, create a password-protected key outside the checkout. Choose your password at the prompt and keep it in your password manager.
+
+```sh
+umask 077
+keystore="$HOME/.sendit-signing/sendit-release.p12"
+mkdir -p "$HOME/.sendit-signing"
+keytool -genkeypair -storetype PKCS12 -keystore "$keystore" -alias sendit \
+  -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Sendit Release'
+```
+
+Back up that file securely before proceeding. For a new keystore with the `sendit` alias, you can then configure GitHub from a terminal where the GitHub CLI is signed in. If you already have a release keystore, use its path and alias instead of creating a new one. Do not replace previously configured secrets without confirming they are for the correct key.
+
+```sh
+repo=Kelvinn212/sendit
+keystore="$HOME/.sendit-signing/sendit-release.p12"
+base64 < "$keystore" | tr -d '\r\n' | gh secret set ANDROID_KEYSTORE_BASE64 -R "$repo"
+printf '%s' sendit | gh secret set ANDROID_KEY_ALIAS -R "$repo"
+gh secret set ANDROID_KEYSTORE_PASSWORD -R "$repo"
+keytool -list -v -keystore "$keystore" -alias sendit
+gh variable set ANDROID_SIGNING_CERT_SHA256 -R "$repo"
+```
+
+Enter the same keystore password and paste only the public `SHA256` fingerprint at the corresponding prompts. If reusing a keystore with a separate key password, set `ANDROID_KEY_PASSWORD` too.
+
+### Verify without publishing
+
+In GitHub **Actions → Release → Run workflow**, select the branch containing the workflow changes, enter `v0.1.0` as the existing tag, and leave `verify_android_only` checked. This builds a newly signed Android APK for validation, uploads it only as an Actions artifact, and skips GitHub Release publication. The original v0.1.0 release stays untouched. Use a new version tag for the next public release.
 
 ## License
 
