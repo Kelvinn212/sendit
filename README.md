@@ -8,6 +8,8 @@
 
 ## Download
 
+> **Android upgrade from v0.1.0:** If you installed the v0.1.0 APK from GitHub, back up any Sendit app data you want to keep, then uninstall it before installing v0.1.1. This is a one-time reinstall because the signing key changed.
+
 | Platform | Installer | Release |
 | --- | --- | --- |
 | macOS | Apple silicon `.dmg` | [Latest release](https://github.com/Kelvinn212/sendit/releases/latest) |

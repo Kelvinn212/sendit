@@ -3741,7 +3741,7 @@ dependencies = [
 
 [[package]]
 name = "sendit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-dnssd",
@@ -4496,7 +4496,7 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-sendit-mobile"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "tauri",

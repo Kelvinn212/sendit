@@ -345,6 +345,10 @@ jobs:
           for suffix in macos-arm64.dmg windows-x64-setup.exe android-arm64.apk ios-unsigned.ipa; do
             test -s "release/Sendit-$VERSION-$suffix"
           done
+          notes="docs/releases/$TAG.md"
+          if [[ -f "$notes" ]]; then
+            printf 'notes_path=%s\n' "$notes" >> "$GITHUB_OUTPUT"
+          fi
       - uses: softprops/action-gh-release@v2
         with:
           name: Sendit ${{ needs.version.outputs.version }}
@@ -352,6 +356,7 @@ jobs:
           # Existing tags already identify the source commit.
           target_commitish: ${{ steps.verify.outputs.new_tag_commit }}
           prerelease: ${{ contains(needs.version.outputs.version, '-') }}
+          body_path: ${{ steps.verify.outputs.notes_path }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           overwrite_files: false

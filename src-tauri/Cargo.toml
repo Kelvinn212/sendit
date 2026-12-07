@@ -1,6 +1,6 @@
 [package]
 name = "sendit"
-version = "0.1.0"
+version = "0.1.1"
 description = "Offline local-network file and message sharing"
 edition = "2021"
 license = "MIT"
