@@ -233,8 +233,8 @@ jobs:
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$apk" "$sign_dir/aligned.apk"
           verification="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
-          actual_digest="$(printf '%s\n' "$verification" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
-          if [[ "$actual_digest" != "$expected_digest" ]]; then
+          actual_digest="$(printf '%s\n' "$verification" | sed -nE 's/^(Signer #[0-9]+ |V[0-9.]+ Signer( \(index: [0-9]+\))?: )certificate SHA-256 digest: ([[:xdigit:]]{64})$/\3/p' | tr '[:upper:]' '[:lower:]' | sort -u)"
+          if ! grep -qx 'Number of signers: 1' <<< "$verification" || [[ "$actual_digest" != "$expected_digest" ]]; then
             echo "::error::The APK signer does not match the pinned release certificate"
             exit 1
           fi
