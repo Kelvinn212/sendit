@@ -197,7 +197,17 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
         run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Set the ANDROID_KEYSTORE_BASE64 repository secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Set the ANDROID_KEYSTORE_PASSWORD repository secret}"
+          : "${ANDROID_KEY_ALIAS:?Set the ANDROID_KEY_ALIAS repository secret}"
+          expected_digest="$(printf '%s' "$ANDROID_SIGNING_CERT_SHA256" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "$expected_digest" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Set ANDROID_SIGNING_CERT_SHA256 to the release certificate SHA-256 fingerprint"
+            exit 1
+          fi
+
           mapfile -t packages < <(find src-tauri/gen/android/app/build/outputs/apk -type f -path '*/release/*' -name '*.apk')
           [[ "${#packages[@]}" == 1 && -s "${packages[0]}" ]]
           unzip -Z1 "${packages[0]}" | grep -x 'lib/arm64-v8a/libsendit_lib.so'
@@ -206,20 +216,8 @@ jobs:
           trap 'rm -r "$sign_dir"' EXIT
           keystore="$sign_dir/sendit.keystore"
           umask 077
-          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
-            : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android keystore password}"
-            : "${ANDROID_KEY_ALIAS:?Missing Android key alias}"
-            export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          else
-            export ANDROID_KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
-            echo "::add-mask::$ANDROID_KEYSTORE_PASSWORD"
-            export ANDROID_KEY_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
-            ANDROID_KEY_ALIAS=sendit
-            keytool -genkeypair -keystore "$keystore" -storetype PKCS12 -alias "$ANDROID_KEY_ALIAS" \
-              -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Sendit CI' \
-              -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD -noprompt
-          fi
+          export ANDROID_KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
 
           mkdir -p release
           apk="release/Sendit-$VERSION-android-arm64.apk"
@@ -227,7 +225,12 @@ jobs:
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
             --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out "$apk" "$sign_dir/aligned.apk"
-          "$tools/apksigner" verify --verbose "$apk"
+          verification="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
+          actual_digest="$(printf '%s\n' "$verification" | sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]')"
+          if [[ "$actual_digest" != "$expected_digest" ]]; then
+            echo "::error::The APK signer does not match the pinned release certificate"
+            exit 1
+          fi
           "$tools/zipalign" -c -P 16 4 "$apk"
       - uses: actions/upload-artifact@v6
         with:
